@@ -1,0 +1,3 @@
+../Core/Src/mpu6050.c:11:19:MPU6050_Init	40	static
+../Core/Src/mpu6050.c:85:19:MPU6050_CalibrateGyro	40	static
+../Core/Src/mpu6050.c:134:19:MPU6050_ReadAll	64	static
