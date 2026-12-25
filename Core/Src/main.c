@@ -21,6 +21,9 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "ibus.h"
+#include <stdio.h>
+#include <string.h>
 #include "mpu6050.h"
 #include <stdio.h>
 #include <string.h>
@@ -44,9 +47,14 @@
 /* Private variables ---------------------------------------------------------*/
 I2C_HandleTypeDef hi2c1;
 
+UART_HandleTypeDef huart4;
 UART_HandleTypeDef huart2;
+DMA_HandleTypeDef hdma_uart4_rx;
 
 /* USER CODE BEGIN PV */
+
+IBUS_Data_t rc_data;
+uint32_t last_print_ms = 0;
 MPU6050_Data_t imu_data;
 char msg[128];
 /* USER CODE END PV */
@@ -54,8 +62,10 @@ char msg[128];
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
+static void MX_DMA_Init(void);
 static void MX_USART2_UART_Init(void);
 static void MX_I2C1_Init(void);
+static void MX_UART4_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -94,10 +104,44 @@ int main(void)
 
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
+  MX_DMA_Init();
   MX_USART2_UART_Init();
   MX_I2C1_Init();
+  MX_UART4_Init();
   /* USER CODE BEGIN 2 */
 
+
+
+  if (IBUS_Init(&huart4, &rc_data) != HAL_OK)
+  {
+      char *err = "ERROR: IBUS DMA init failed!\r\n";
+
+      HAL_UART_Transmit(&huart2, (uint8_t *)err,
+                        strlen(err), 100);
+
+      while (1)
+      {
+          HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
+          HAL_Delay(250);
+      }
+  }
+
+
+
+  /* Initialize MPU6050 */
+  if (MPU6050_Init(&hi2c1) != HAL_OK)
+  {
+      char *err = "ERROR: MPU6050 initialization failed!\r\n";
+      HAL_UART_Transmit(&huart2, (uint8_t*)err, strlen(err), 100);
+
+      while (1)
+      {
+          HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
+          HAL_Delay(500);
+      }
+  }
+
+  /* Verify power management register */
   uint8_t reg_value = 0;
   HAL_StatusTypeDef status;
 
@@ -107,40 +151,9 @@ int main(void)
 
   sprintf(msg, "PWR_MGMT_1: Status=%d, Value=0x%02X\r\n",
           status, reg_value);
-
-  HAL_UART_Transmit(&huart2, (uint8_t*)msg,
-                    strlen(msg), 100);
-  char msg[100];
-
-  if (HAL_I2C_IsDeviceReady(&hi2c1, (0x68 << 1), 3, 100) == HAL_OK)
-  {
-      sprintf(msg, "MPU6050 found at address 0x68\r\n");
-  }
-  else if (HAL_I2C_IsDeviceReady(&hi2c1, (0x69 << 1), 3, 100) == HAL_OK)
-  {
-      sprintf(msg, "MPU6050 found at address 0x69\r\n");
-  }
-  else
-  {
-      sprintf(msg, "No I2C device detected!\r\n");
-  }
-
   HAL_UART_Transmit(&huart2, (uint8_t*)msg, strlen(msg), 100);
 
-  // Initialize MPU6050
-  if (MPU6050_Init(&hi2c1) != HAL_OK)
-  {
-      char *err = "ERROR: MPU6050 not found!\r\n";
-
-      HAL_UART_Transmit(&huart2, (uint8_t*)err, strlen(err), 100);
-
-      while (1)
-      {
-          HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
-          HAL_Delay(100);
-      }
-  }
-
+  /* Verify accelerometer and gyroscope configuration */
   uint8_t accel_config = 0;
   uint8_t gyro_config = 0;
 
@@ -158,11 +171,10 @@ int main(void)
   sprintf(msg, "GYRO_CONFIG = 0x%02X\r\n", gyro_config);
   HAL_UART_Transmit(&huart2, (uint8_t*)msg, strlen(msg), 100);
 
-  // Calibrate gyroscope using 500 samples
+  /* Calibrate gyroscope using 500 samples */
   if (MPU6050_CalibrateGyro(&hi2c1, &imu_data, 500) != HAL_OK)
   {
       char *err = "ERROR: Gyroscope calibration failed!\r\n";
-
       HAL_UART_Transmit(&huart2, (uint8_t*)err, strlen(err), 100);
 
       while (1)
@@ -171,6 +183,7 @@ int main(void)
           HAL_Delay(500);
       }
   }
+
 
 
   /* USER CODE END 2 */
@@ -183,6 +196,7 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
 
+	  IBUS_Update(&rc_data);
     // Read MPU6050 sensor data
     if (MPU6050_ReadAll(&hi2c1, &imu_data) == HAL_OK)
     {
@@ -208,8 +222,27 @@ int main(void)
         HAL_UART_Transmit(&huart2, (uint8_t*)err, strlen(err), 100);
     }
 
+    if (HAL_GetTick() - last_print_ms >= 200)
+    {
+        last_print_ms = HAL_GetTick();
+
+        char rc_msg[120];
+
+        int len = snprintf(rc_msg, sizeof(rc_msg),
+        		"CH1:%4u CH2:%4u CH3:%4u CH4:%4u CH5:%4u CH6:%4u | FAIL:%d | DMA:%u | UART_ERR:%u\r\n",
+				rc_data.ch[0], rc_data.ch[1], rc_data.ch[2],
+				rc_data.ch[3], rc_data.ch[4], rc_data.ch[5],
+				rc_data.failsafe,
+				(unsigned int)__HAL_DMA_GET_COUNTER(huart4.hdmarx),
+				(unsigned int)huart4.ErrorCode);
+
+        if (len > 0 && len < (int)sizeof(rc_msg))
+        {
+            HAL_UART_Transmit(&huart2, (uint8_t *)rc_msg, len, 100);
+        }
+    }
+
     // Wait 200 milliseconds
-    HAL_Delay(200);
 
   }
   /* USER CODE END 3 */
@@ -297,6 +330,39 @@ static void MX_I2C1_Init(void)
 }
 
 /**
+  * @brief UART4 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_UART4_Init(void)
+{
+
+  /* USER CODE BEGIN UART4_Init 0 */
+
+  /* USER CODE END UART4_Init 0 */
+
+  /* USER CODE BEGIN UART4_Init 1 */
+
+  /* USER CODE END UART4_Init 1 */
+  huart4.Instance = UART4;
+  huart4.Init.BaudRate = 115200;
+  huart4.Init.WordLength = UART_WORDLENGTH_8B;
+  huart4.Init.StopBits = UART_STOPBITS_1;
+  huart4.Init.Parity = UART_PARITY_NONE;
+  huart4.Init.Mode = UART_MODE_TX_RX;
+  huart4.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+  huart4.Init.OverSampling = UART_OVERSAMPLING_16;
+  if (HAL_UART_Init(&huart4) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN UART4_Init 2 */
+
+  /* USER CODE END UART4_Init 2 */
+
+}
+
+/**
   * @brief USART2 Initialization Function
   * @param None
   * @retval None
@@ -326,6 +392,22 @@ static void MX_USART2_UART_Init(void)
   /* USER CODE BEGIN USART2_Init 2 */
 
   /* USER CODE END USART2_Init 2 */
+
+}
+
+/**
+  * Enable DMA controller clock
+  */
+static void MX_DMA_Init(void)
+{
+
+  /* DMA controller clock enable */
+  __HAL_RCC_DMA1_CLK_ENABLE();
+
+  /* DMA interrupt init */
+  /* DMA1_Stream2_IRQn interrupt configuration */
+  HAL_NVIC_SetPriority(DMA1_Stream2_IRQn, 0, 0);
+  HAL_NVIC_EnableIRQ(DMA1_Stream2_IRQn);
 
 }
 
