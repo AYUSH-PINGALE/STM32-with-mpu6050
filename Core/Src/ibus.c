@@ -4,6 +4,9 @@ static UART_HandleTypeDef *ibus_uart = NULL;
 static uint8_t dma_rx_buf[IBUS_DMA_BUF_LEN];
 static uint16_t read_idx = 0;
 
+static volatile bool ibus_restart_needed = false;
+static uint32_t last_restart_ms = 0;
+
 HAL_StatusTypeDef IBUS_Init(UART_HandleTypeDef *huart, IBUS_Data_t *data)
 {
     if (huart == NULL || huart->hdmarx == NULL || data == NULL)
@@ -22,7 +25,18 @@ HAL_StatusTypeDef IBUS_Init(UART_HandleTypeDef *huart, IBUS_Data_t *data)
     data->last_valid_ms = HAL_GetTick();
     data->failsafe = true;
 
+    ibus_restart_needed = false;
+    last_restart_ms = HAL_GetTick();
+
     return HAL_UART_Receive_DMA(ibus_uart, dma_rx_buf, IBUS_DMA_BUF_LEN);
+}
+
+void IBUS_OnUartError(UART_HandleTypeDef *huart)
+{
+    if (huart != NULL && huart == ibus_uart)
+    {
+        ibus_restart_needed = true;
+    }
 }
 
 static uint16_t IBUS_AvailableBytes(uint16_t write_idx)
@@ -42,7 +56,25 @@ void IBUS_Update(IBUS_Data_t *data)
 {
     if (ibus_uart == NULL || ibus_uart->hdmarx == NULL || data == NULL)
         return;
+    if (ibus_restart_needed || ibus_uart->RxState == HAL_UART_STATE_READY)
+    {
+        if ((HAL_GetTick() - last_restart_ms) >= 10)
+        {
+            last_restart_ms = HAL_GetTick();
+            ibus_restart_needed = false;
 
+            HAL_UART_AbortReceive(ibus_uart);
+            __HAL_UART_CLEAR_OREFLAG(ibus_uart);
+
+            read_idx = 0;
+
+            if (HAL_UART_Receive_DMA(ibus_uart, dma_rx_buf, IBUS_DMA_BUF_LEN) != HAL_OK)
+            {
+                ibus_restart_needed = true;
+                return;
+            }
+        }
+    }
     uint16_t remaining =
         (uint16_t)__HAL_DMA_GET_COUNTER(ibus_uart->hdmarx);
 

@@ -1,4 +1,5 @@
-../Core/Src/ibus.c:7:19:IBUS_Init	5
-../Core/Src/ibus.c:28:17:IBUS_AvailableBytes	2
-../Core/Src/ibus.c:36:16:IBUS_PeekByte	1
-../Core/Src/ibus.c:41:6:IBUS_Update	13
+../Core/Src/ibus.c:10:19:IBUS_Init	5
+../Core/Src/ibus.c:34:6:IBUS_OnUartError	3
+../Core/Src/ibus.c:42:17:IBUS_AvailableBytes	2
+../Core/Src/ibus.c:50:16:IBUS_PeekByte	1
+../Core/Src/ibus.c:55:6:IBUS_Update	17

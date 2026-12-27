@@ -1,3 +1,4 @@
+
 #ifndef IBUS_H
 #define IBUS_H
 
@@ -18,5 +19,6 @@ typedef struct {
 
 HAL_StatusTypeDef IBUS_Init(UART_HandleTypeDef *huart, IBUS_Data_t *data);
 void IBUS_Update(IBUS_Data_t *data);
+void IBUS_OnUartError(UART_HandleTypeDef *huart);
 
 #endif

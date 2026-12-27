@@ -114,19 +114,7 @@ int main(void)
 
 
 
-  if (IBUS_Init(&huart4, &rc_data) != HAL_OK)
-  {
-      char *err = "ERROR: IBUS DMA init failed!\r\n";
 
-      HAL_UART_Transmit(&huart2, (uint8_t *)err,
-                        strlen(err), 100);
-
-      while (1)
-      {
-          HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
-          HAL_Delay(250);
-      }
-  }
 
 
 
@@ -186,6 +174,20 @@ int main(void)
       }
   }
 
+
+  if (IBUS_Init(&huart4, &rc_data) != HAL_OK)
+    {
+        char *err = "ERROR: IBUS DMA init failed!\r\n";
+
+        HAL_UART_Transmit(&huart2, (uint8_t *)err,
+                          strlen(err), 100);
+
+        while (1)
+        {
+            HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
+            HAL_Delay(250);
+        }
+    }
 
 
   /* USER CODE END 2 */
@@ -475,7 +477,10 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
-
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
+{
+    IBUS_OnUartError(huart);
+}
 /* USER CODE END 4 */
 
 /**
