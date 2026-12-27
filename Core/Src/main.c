@@ -23,6 +23,7 @@
 /* USER CODE BEGIN Includes */
 #include "rc_input.h"
 #include "ibus.h"
+#include "esc.h"
 #include <stdio.h>
 #include <string.h>
 #include "mpu6050.h"
@@ -48,11 +49,16 @@
 /* Private variables ---------------------------------------------------------*/
 I2C_HandleTypeDef hi2c1;
 
+TIM_HandleTypeDef htim3;
+
 UART_HandleTypeDef huart4;
 UART_HandleTypeDef huart2;
 DMA_HandleTypeDef hdma_uart4_rx;
 
 /* USER CODE BEGIN PV */
+
+static bool esc_armed = false;
+static bool arm_switch_was_low = false;
 
 RC_Input_t rc_input;
 IBUS_Data_t rc_data;
@@ -68,6 +74,7 @@ static void MX_DMA_Init(void);
 static void MX_USART2_UART_Init(void);
 static void MX_I2C1_Init(void);
 static void MX_UART4_Init(void);
+static void MX_TIM3_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -110,10 +117,30 @@ int main(void)
   MX_USART2_UART_Init();
   MX_I2C1_Init();
   MX_UART4_Init();
+  MX_TIM3_Init();
+
+
+
+
   /* USER CODE BEGIN 2 */
 
 
+  /* Initialize ESC PWM outputs */
+  if (ESC_Init(&htim3) != HAL_OK)
+  {
+      char *err = "ERROR: ESC TIM3 PWM init failed!\r\n";
 
+      HAL_UART_Transmit(&huart2,
+                        (uint8_t *)err,
+                        strlen(err),
+                        100);
+
+      while (1)
+      {
+          HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
+          HAL_Delay(150);
+      }
+  }
 
 
 
@@ -203,6 +230,36 @@ int main(void)
 	  IBUS_Update(&rc_data);
 	  RC_Input_Update(&rc_data, &rc_input);
 
+	  /* ESC arming safety interlock */
+
+	  if (!rc_input.valid)
+	  {
+	      esc_armed = false;
+	      arm_switch_was_low = false;
+	      ESC_StopAll();
+	  }
+	  else if (!rc_input.switch_a)
+	  {
+	      esc_armed = false;
+	      arm_switch_was_low = true;
+	      ESC_StopAll();
+	  }
+	  else
+	  {
+	      if (!esc_armed && arm_switch_was_low)
+	      {
+	          if (rc_input.throttle <= 0.02f)
+	          {
+	              esc_armed = true;
+	          }
+
+	          arm_switch_was_low = false;
+	      }
+	  }
+
+	  /* Keep all motors at minimum during this stage */
+	  ESC_StopAll();
+
 
 	  // Read MPU6050 sensor data
 	/*   if (MPU6050_ReadAll(&hi2c1, &imu_data) == HAL_OK)
@@ -251,19 +308,33 @@ int main(void)
         char processed_msg[150];
 
         int processed_len = snprintf(processed_msg, sizeof(processed_msg),
-            "ROLL:%.2f PITCH:%.2f THROTTLE:%.2f YAW:%.2f SW_A:%d SW_B:%d VALID:%d\r\n",
+            "ROLL:%.2f PITCH:%.2f THROTTLE:%.2f YAW:%.2f SW_A:%d SW_B:%d VALID:%d ARMED:%d\r\n",
             rc_input.roll,
             rc_input.pitch,
             rc_input.throttle,
             rc_input.yaw,
             rc_input.switch_a,
             rc_input.switch_b,
-            rc_input.valid);
+            rc_input.valid,
+			esc_armed);
 
         if (processed_len > 0 && processed_len < (int)sizeof(processed_msg))
         {
             HAL_UART_Transmit(&huart2, (uint8_t *)processed_msg,
                               (uint16_t)processed_len, 100);
+        }
+
+        int esc_len = snprintf(msg, sizeof(msg),
+            "ESC M1:%lu M2:%lu M3:%lu M4:%lu\r\n",
+            (unsigned long)__HAL_TIM_GET_COMPARE(&htim3, TIM_CHANNEL_1),
+            (unsigned long)__HAL_TIM_GET_COMPARE(&htim3, TIM_CHANNEL_2),
+            (unsigned long)__HAL_TIM_GET_COMPARE(&htim3, TIM_CHANNEL_3),
+            (unsigned long)__HAL_TIM_GET_COMPARE(&htim3, TIM_CHANNEL_4));
+
+        if (esc_len > 0 && esc_len < (int)sizeof(msg))
+        {
+            HAL_UART_Transmit(&huart2, (uint8_t *)msg,
+                              (uint16_t)esc_len, 100);
         }
 
     }
@@ -352,6 +423,77 @@ static void MX_I2C1_Init(void)
   /* USER CODE BEGIN I2C1_Init 2 */
 
   /* USER CODE END I2C1_Init 2 */
+
+}
+
+/**
+  * @brief TIM3 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_TIM3_Init(void)
+{
+
+  /* USER CODE BEGIN TIM3_Init 0 */
+
+  /* USER CODE END TIM3_Init 0 */
+
+  TIM_ClockConfigTypeDef sClockSourceConfig = {0};
+  TIM_MasterConfigTypeDef sMasterConfig = {0};
+  TIM_OC_InitTypeDef sConfigOC = {0};
+
+  /* USER CODE BEGIN TIM3_Init 1 */
+
+  /* USER CODE END TIM3_Init 1 */
+  htim3.Instance = TIM3;
+  htim3.Init.Prescaler = 83;
+  htim3.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim3.Init.Period = 2499;
+  htim3.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  htim3.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_ENABLE;
+  if (HAL_TIM_Base_Init(&htim3) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sClockSourceConfig.ClockSource = TIM_CLOCKSOURCE_INTERNAL;
+  if (HAL_TIM_ConfigClockSource(&htim3, &sClockSourceConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_TIM_PWM_Init(&htim3) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
+  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
+  if (HAL_TIMEx_MasterConfigSynchronization(&htim3, &sMasterConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sConfigOC.OCMode = TIM_OCMODE_PWM1;
+  sConfigOC.Pulse = 1000;
+  sConfigOC.OCPolarity = TIM_OCPOLARITY_HIGH;
+  sConfigOC.OCFastMode = TIM_OCFAST_DISABLE;
+  if (HAL_TIM_PWM_ConfigChannel(&htim3, &sConfigOC, TIM_CHANNEL_1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_TIM_PWM_ConfigChannel(&htim3, &sConfigOC, TIM_CHANNEL_2) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_TIM_PWM_ConfigChannel(&htim3, &sConfigOC, TIM_CHANNEL_3) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_TIM_PWM_ConfigChannel(&htim3, &sConfigOC, TIM_CHANNEL_4) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN TIM3_Init 2 */
+
+  /* USER CODE END TIM3_Init 2 */
+  HAL_TIM_MspPostInit(&htim3);
 
 }
 

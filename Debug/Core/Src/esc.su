@@ -1,0 +1,5 @@
+../Core/Src/esc.c:15:17:ESC_Clamp	16	static
+../Core/Src/esc.c:26:19:ESC_Init	24	static
+../Core/Src/esc.c:62:6:ESC_WriteOne	16	static
+../Core/Src/esc.c:74:6:ESC_WriteAll	24	static
+../Core/Src/esc.c:85:6:ESC_StopAll	16	static
