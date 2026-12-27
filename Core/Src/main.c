@@ -21,6 +21,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "rc_input.h"
 #include "ibus.h"
 #include <stdio.h>
 #include <string.h>
@@ -53,6 +54,7 @@ DMA_HandleTypeDef hdma_uart4_rx;
 
 /* USER CODE BEGIN PV */
 
+RC_Input_t rc_input;
 IBUS_Data_t rc_data;
 uint32_t last_print_ms = 0;
 MPU6050_Data_t imu_data;
@@ -197,8 +199,11 @@ int main(void)
     /* USER CODE BEGIN 3 */
 
 	  IBUS_Update(&rc_data);
-    // Read MPU6050 sensor data
-    if (MPU6050_ReadAll(&hi2c1, &imu_data) == HAL_OK)
+	  RC_Input_Update(&rc_data, &rc_input);
+
+
+	  // Read MPU6050 sensor data
+	/*   if (MPU6050_ReadAll(&hi2c1, &imu_data) == HAL_OK)
     {
         // Convert sensor readings into text
         int len = snprintf(msg, sizeof(msg),
@@ -220,7 +225,7 @@ int main(void)
     {
         const char *err = "ERROR: MPU6050 read failed!\r\n";
         HAL_UART_Transmit(&huart2, (uint8_t*)err, strlen(err), 100);
-    }
+    }*/
 
     if (HAL_GetTick() - last_print_ms >= 200)
     {
@@ -240,6 +245,25 @@ int main(void)
         {
             HAL_UART_Transmit(&huart2, (uint8_t *)rc_msg, len, 100);
         }
+
+        char processed_msg[150];
+
+        int processed_len = snprintf(processed_msg, sizeof(processed_msg),
+            "ROLL:%.2f PITCH:%.2f THROTTLE:%.2f YAW:%.2f SW_A:%d SW_B:%d VALID:%d\r\n",
+            rc_input.roll,
+            rc_input.pitch,
+            rc_input.throttle,
+            rc_input.yaw,
+            rc_input.switch_a,
+            rc_input.switch_b,
+            rc_input.valid);
+
+        if (processed_len > 0 && processed_len < (int)sizeof(processed_msg))
+        {
+            HAL_UART_Transmit(&huart2, (uint8_t *)processed_msg,
+                              (uint16_t)processed_len, 100);
+        }
+
     }
 
     // Wait 200 milliseconds

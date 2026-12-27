@@ -1,5 +1,7 @@
+"./Core/Src/ibus.o"
 "./Core/Src/main.o"
 "./Core/Src/mpu6050.o"
+"./Core/Src/rc_input.o"
 "./Core/Src/stm32f4xx_hal_msp.o"
 "./Core/Src/stm32f4xx_it.o"
 "./Core/Src/syscalls.o"

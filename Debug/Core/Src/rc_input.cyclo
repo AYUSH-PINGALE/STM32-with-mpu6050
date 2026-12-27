@@ -1,0 +1,4 @@
+../Core/Src/rc_input.c:24:14:constrain_float	3
+../Core/Src/rc_input.c:34:14:normalize_axis	5
+../Core/Src/rc_input.c:75:14:normalize_throttle	1
+../Core/Src/rc_input.c:84:6:RC_Input_Update	4
