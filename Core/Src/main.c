@@ -57,8 +57,30 @@ DMA_HandleTypeDef hdma_uart4_rx;
 
 /* USER CODE BEGIN PV */
 
+
+#define RC_RECOVERY_HOLD_MS    1000U
+#define ARM_SW_LOW_HOLD_MS      300U
+#define ARM_SW_HIGH_HOLD_MS     200U
+
+typedef enum {
+    ARM_STATE_FAILSAFE_LOCKOUT = 0,
+    ARM_STATE_DISARMED,
+    ARM_STATE_ARMED
+} ArmState_t;
+
+static ArmState_t arm_state = ARM_STATE_FAILSAFE_LOCKOUT;
+
 static bool esc_armed = false;
-static bool arm_switch_was_low = false;
+static bool arm_switch_seen_low = false;
+
+static uint32_t valid_since_ms = 0U;
+static bool valid_timer_running = false;
+
+static uint32_t sw_low_since_ms = 0U;
+static bool sw_low_timer_running = false;
+
+static uint32_t arm_req_since_ms = 0U;
+static bool arm_req_timer_running = false;
 
 RC_Input_t rc_input;
 IBUS_Data_t rc_data;
@@ -230,33 +252,134 @@ int main(void)
 	  IBUS_Update(&rc_data);
 	  RC_Input_Update(&rc_data, &rc_input);
 
-	  /* ESC arming safety interlock */
 
+	  /* ESC arming safety interlock */
+	  uint32_t now_ms = HAL_GetTick();
+
+	  /* Priority 1: RC loss immediately enters failsafe lockout */
 	  if (!rc_input.valid)
 	  {
+	      arm_state = ARM_STATE_FAILSAFE_LOCKOUT;
 	      esc_armed = false;
-	      arm_switch_was_low = false;
-	      ESC_StopAll();
-	  }
-	  else if (!rc_input.switch_a)
-	  {
-	      esc_armed = false;
-	      arm_switch_was_low = true;
+	      arm_switch_seen_low = false;
+
+	      valid_timer_running = false;
+	      sw_low_timer_running = false;
+	      arm_req_timer_running = false;
+
 	      ESC_StopAll();
 	  }
 	  else
 	  {
-	      if (!esc_armed && arm_switch_was_low)
+	      switch (arm_state)
 	      {
-	          if (rc_input.throttle <= 0.02f)
-	          {
-	              esc_armed = true;
-	          }
+	          case ARM_STATE_FAILSAFE_LOCKOUT:
 
-	          arm_switch_was_low = false;
+	              esc_armed = false;
+	              arm_switch_seen_low = false;
+	              sw_low_timer_running = false;
+	              arm_req_timer_running = false;
+
+	              ESC_StopAll();
+
+	              if (!valid_timer_running)
+	              {
+	                  valid_since_ms = now_ms;
+	                  valid_timer_running = true;
+	              }
+	              else if ((now_ms - valid_since_ms) >= RC_RECOVERY_HOLD_MS)
+	              {
+	                  arm_state = ARM_STATE_DISARMED;
+	              }
+
+	              break;
+
+	          case ARM_STATE_DISARMED:
+
+	              esc_armed = false;
+	              ESC_StopAll();
+
+	              if (!rc_input.switch_a)
+	              {
+	                  arm_req_timer_running = false;
+
+	                  if (!sw_low_timer_running)
+	                  {
+	                      sw_low_since_ms = now_ms;
+	                      sw_low_timer_running = true;
+	                  }
+	                  else if ((now_ms - sw_low_since_ms) >= ARM_SW_LOW_HOLD_MS)
+	                  {
+	                      arm_switch_seen_low = true;
+	                  }
+	              }
+	              else
+	              {
+	                  sw_low_timer_running = false;
+
+	                  if (arm_switch_seen_low)
+	                  {
+	                      if (rc_input.throttle <= 0.02f)
+	                      {
+	                          if (!arm_req_timer_running)
+	                          {
+	                              arm_req_since_ms = now_ms;
+	                              arm_req_timer_running = true;
+	                          }
+	                          else if ((now_ms - arm_req_since_ms) >= ARM_SW_HIGH_HOLD_MS)
+	                          {
+	                              arm_state = ARM_STATE_ARMED;
+	                              esc_armed = true;
+	                              arm_switch_seen_low = false;
+	                              arm_req_timer_running = false;
+	                          }
+	                      }
+	                      else
+	                      {
+	                          arm_switch_seen_low = false;
+	                          arm_req_timer_running = false;
+	                      }
+	                  }
+	                  else
+	                  {
+	                      arm_req_timer_running = false;
+	                  }
+	              }
+
+	              break;
+
+	          case ARM_STATE_ARMED:
+
+	              if (!rc_input.switch_a)
+	              {
+	                  arm_state = ARM_STATE_DISARMED;
+	                  esc_armed = false;
+	                  arm_switch_seen_low = false;
+
+	                  sw_low_since_ms = now_ms;
+	                  sw_low_timer_running = true;
+	                  arm_req_timer_running = false;
+
+	                  ESC_StopAll();
+	              }
+
+	              break;
+
+	          default:
+
+	              arm_state = ARM_STATE_FAILSAFE_LOCKOUT;
+	              esc_armed = false;
+	              arm_switch_seen_low = false;
+
+	              valid_timer_running = false;
+	              sw_low_timer_running = false;
+	              arm_req_timer_running = false;
+
+	              ESC_StopAll();
+
+	              break;
 	      }
 	  }
-
 	  /* Keep all motors at minimum during this stage */
 	  ESC_StopAll();
 
@@ -308,7 +431,7 @@ int main(void)
         char processed_msg[150];
 
         int processed_len = snprintf(processed_msg, sizeof(processed_msg),
-            "ROLL:%.2f PITCH:%.2f THROTTLE:%.2f YAW:%.2f SW_A:%d SW_B:%d VALID:%d ARMED:%d\r\n",
+        	"ROLL:%.2f PITCH:%.2f THROTTLE:%.2f YAW:%.2f SW_A:%d SW_B:%d VALID:%d ARMED:%d STATE:%d\r\n",
             rc_input.roll,
             rc_input.pitch,
             rc_input.throttle,
@@ -316,7 +439,8 @@ int main(void)
             rc_input.switch_a,
             rc_input.switch_b,
             rc_input.valid,
-			esc_armed);
+			esc_armed,
+			(int)arm_state);
 
         if (processed_len > 0 && processed_len < (int)sizeof(processed_msg))
         {
