@@ -38,7 +38,9 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-
+#define ESC_TEST_MOTOR_INDEX       0U
+#define ESC_TEST_PULSE_US          1050U
+#define ESC_TEST_DURATION_MS       3000U
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -57,6 +59,9 @@ DMA_HandleTypeDef hdma_uart4_rx;
 
 /* USER CODE BEGIN PV */
 
+static bool esc_test_active = false;
+static bool esc_test_switch_ready = false;
+static uint32_t esc_test_start_ms = 0U;
 
 #define RC_RECOVERY_HOLD_MS    1000U
 #define ARM_SW_LOW_HOLD_MS      300U
@@ -380,8 +385,57 @@ int main(void)
 	              break;
 	      }
 	  }
-	  /* Keep all motors at minimum during this stage */
-	  ESC_StopAll();
+	  /* Controlled individual motor test */
+
+	  if (!esc_armed || !rc_input.valid)
+	  {
+	      esc_test_active = false;
+	      esc_test_switch_ready = !rc_input.switch_b;
+
+	      ESC_StopAll();
+	  }
+	  else
+	  {
+	      /* SW_B OFF: prepare for a new test */
+	      if (!rc_input.switch_b)
+	      {
+	          esc_test_switch_ready = true;
+	          esc_test_active = false;
+	      }
+
+	      /* SW_B ON: trigger one test */
+	      else if (esc_test_switch_ready && !esc_test_active)
+	      {
+	          if (rc_input.throttle <= 0.02f)
+	          {
+	              esc_test_active = true;
+	              esc_test_start_ms = now_ms;
+	          }
+
+	          esc_test_switch_ready = false;
+	      }
+
+	      /* Stop after one second or if throttle increases */
+	      if (esc_test_active &&
+	          ((now_ms - esc_test_start_ms) >= ESC_TEST_DURATION_MS ||
+	           rc_input.throttle > 0.02f))
+	      {
+	          esc_test_active = false;
+	      }
+
+	      ESC_StopAll();
+
+	      /* Activate all four motors simultaneously */
+	      if (esc_test_active)
+	      {
+	          ESC_WriteAll(
+	              ESC_TEST_PULSE_US,
+	              ESC_TEST_PULSE_US,
+	              ESC_TEST_PULSE_US,
+	              ESC_TEST_PULSE_US
+	          );
+	      }
+	  }
 
 
 	  // Read MPU6050 sensor data
